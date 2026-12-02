@@ -18,7 +18,6 @@ public class DueCard {
     private String userId;
     private String front;
     private String back;
-    private int repetition;
     private Float easeFactor;
     private int interval;
     private LocalDate nextReviewDate;

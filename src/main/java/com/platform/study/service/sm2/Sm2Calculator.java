@@ -3,42 +3,33 @@ package com.platform.study.service.sm2;
 import com.platform.study.service.model.sm2.Sm2Result;
 import org.springframework.stereotype.Component;
 
-import static java.lang.Math.round;
+import java.time.LocalDate;
 
+//Quality 3 to 5: the next gap is the old gap times the ease factor, and the ease factor moves a little.
+//Quality 0 to 2: the card comes back tomorrow, and the ease factor stays the same.
+//Every time: the next review date is today plus that gap.
 @Component
 public class Sm2Calculator {
-    public Sm2Result calculate(int repetition, float easeFactor, int interval, int quality) {
 
-        if(quality >= 3) {
-            if(repetition == 0){
-                interval = 1;
-            }else
-            if(repetition == 1){
-                interval = 6;
-            }
-            else {
-                interval = round(interval * easeFactor);
-            }
-            repetition +=1;
+    private static final float MIN_EASE_FACTOR = 1.3f;
+
+    public Sm2Result calculate(float easeFactor, int interval, int quality) {
+
+        int newInterval;
+        float newEaseFactor;
+
+        if (quality >= 3) {
+            newInterval = Math.max(1, Math.round(interval * easeFactor));
+            newEaseFactor = Math.max(MIN_EASE_FACTOR, calculateEaseFactor(easeFactor, quality));
+        } else {
+            newInterval = 1;
+            newEaseFactor = easeFactor;
         }
 
-        if(quality < 3){
-            repetition = 0;
-            interval = 1;
-        }
-
-        float newEaseFactor = calculateEaseFactor(easeFactor, quality);
-        if (newEaseFactor < 1.3){
-            newEaseFactor = 1.3f;
-        }
-        easeFactor = newEaseFactor;
-
-        Sm2Result result = new Sm2Result(repetition, easeFactor, interval);
-
-        return result;
+        return new Sm2Result(newEaseFactor, newInterval, LocalDate.now().plusDays(newInterval));
     }
 
-    private float calculateEaseFactor(float easeFactor, int quality){
+    private float calculateEaseFactor(float easeFactor, int quality) {
 
         float ef;
 

@@ -1,8 +1,10 @@
 package com.platform.study.service.model.sm2;
 
 
+import java.time.LocalDate;
+
 public record Sm2Result (
-        int repetition,
         float easeFactor,
-        int interval
+        int interval,
+        LocalDate nextReviewDate
 ) {}

@@ -3,14 +3,12 @@ package com.platform.study.service.service.impl;
 import com.platform.study.service.entity.SessionEntity;
 import com.platform.study.service.exception.ForbiddenException;
 import com.platform.study.service.exception.ResourceNotFoundException;
-import com.platform.study.service.model.request.ReviewRequest;
 import com.platform.study.service.model.request.SessionRequest;
 import com.platform.study.service.model.response.DeckOwnerResponse;
 import com.platform.study.service.model.response.DueCard;
-import com.platform.study.service.model.response.ReviewResponse;
 import com.platform.study.service.model.response.SessionResponse;
 import com.platform.study.service.repository.SessionRepository;
-import com.platform.study.service.service.DeckServiceClient;
+import com.platform.study.service.service.DeckServiceClientService;
 import com.platform.study.service.service.StudyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -24,10 +22,10 @@ import java.util.UUID;
 @Slf4j
 public class StudyServiceImpl implements StudyService {
 
-    private final DeckServiceClient deckServiceClient;
+    private final DeckServiceClientService deckServiceClient;
     private final SessionRepository sessionRepository;
 
-    public StudyServiceImpl(DeckServiceClient deckServiceClient, SessionRepository sessionRepository) {
+    public StudyServiceImpl(DeckServiceClientService deckServiceClient, SessionRepository sessionRepository) {
         this.deckServiceClient = deckServiceClient;
         this.sessionRepository = sessionRepository;
     }
