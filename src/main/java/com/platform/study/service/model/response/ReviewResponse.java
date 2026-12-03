@@ -5,6 +5,8 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
+import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 
 @Data
@@ -12,6 +14,11 @@ import java.util.List;
 @AllArgsConstructor
 @NoArgsConstructor
 public class ReviewResponse {
-    private String sessionId;
-    List<DueCard> dueCards;
+    private String reviewId;
+    private String cardId;
+    private String userId;
+    private LocalDate nextReviewDate;
+    private int qualityRating;
+    private int newInterval;
+    private float newEaseFactor;
 }

@@ -46,6 +46,6 @@ public class StudyServiceController extends BaseApiController{
 
         ReviewResponse reviewResponse = reviewService.reviewCard(userId, reviewRequest, sessionId);
 
-        return ResponseEntity.status((HttpStatus.OK)).body(reviewResponse);
+        return ResponseEntity.status((HttpStatus.CREATED)).body(reviewResponse);
     }
 }
