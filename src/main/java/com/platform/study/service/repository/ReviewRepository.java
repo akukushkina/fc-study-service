@@ -7,4 +7,6 @@ import java.util.List;
 
 public interface ReviewRepository extends MongoRepository<ReviewsEntity, String> {
     Boolean existsBySessionIdAndCardId(String sessionId, String cardId);
+
+    List<ReviewsEntity> findAllBySessionId(String sessionId);
 }

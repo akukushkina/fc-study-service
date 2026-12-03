@@ -21,4 +21,5 @@ public class ReviewResponse {
     private int qualityRating;
     private int newInterval;
     private float newEaseFactor;
+    private String sessionStatus;
 }

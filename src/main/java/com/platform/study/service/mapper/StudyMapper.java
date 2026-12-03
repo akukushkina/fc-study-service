@@ -8,6 +8,7 @@ import org.mapstruct.Mapping;
 
 @Mapper(componentModel = "spring")
 public interface StudyMapper {
+    @Mapping(target = "sessionStatus", ignore = true)
     ReviewResponse mapToReviewResponse(ReviewsEntity entity);
 
 }

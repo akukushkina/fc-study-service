@@ -18,7 +18,11 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+
+import static com.platform.study.service.util.ApplicationConstant.SESSION_ACTIVE;
+import static com.platform.study.service.util.ApplicationConstant.SESSION_COMPLETED;
 
 
 @Service
@@ -49,7 +53,7 @@ public class ReviewServiceImpl implements ReviewService {
             throw new ForbiddenException("This session does not belong to this user: !" + userId);
         }
 
-        if(!sessionEntity.getStatus().equals("ACTIVE")){
+        if(!SESSION_ACTIVE.equals(sessionEntity.getStatus())){
             throw new SessionIsNotActiveException("This session is not active anymore: " + sessionId);
         }
 
@@ -93,9 +97,36 @@ public class ReviewServiceImpl implements ReviewService {
 
         reviewRepository.save(entity);
 
+        String sessionStatus = completeSessionIfAllCardsReviewed(sessionEntity);
+
         ReviewResponse response = studyMapper.mapToReviewResponse(entity);
+        response.setSessionStatus(sessionStatus);
         log.info("Review response is: {}", response);
 
         return response;
+    }
+
+    private String completeSessionIfAllCardsReviewed(SessionEntity sessionEntity) {
+        List<ReviewsEntity> reviews = reviewRepository.findAllBySessionId(sessionEntity.getSessionId());
+
+        if (reviews.size() < sessionEntity.getTotalCards()) {
+            return sessionEntity.getStatus();
+        }
+
+        double average = reviews.stream()
+                .mapToInt(ReviewsEntity::getQualityRating)
+                .average()
+                .orElse(0);
+
+        sessionEntity.setStatus(SESSION_COMPLETED);
+        sessionEntity.setCompletedAt(Instant.now());
+        sessionEntity.setAvgQualityRating((float) average);
+        sessionRepository.save(sessionEntity);
+
+        // TODO: publish study.session.completed and card.reviewed events to Kafka (ST-25)
+        log.info("Session {} completed, {} cards reviewed, average quality {}",
+                sessionEntity.getSessionId(), reviews.size(), average);
+
+        return SESSION_COMPLETED;
     }
 }

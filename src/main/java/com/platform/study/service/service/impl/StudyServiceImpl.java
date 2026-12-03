@@ -18,6 +18,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import static com.platform.study.service.util.ApplicationConstant.SESSION_ACTIVE;
+
 @Service
 @Slf4j
 public class StudyServiceImpl implements StudyService {
@@ -57,7 +59,7 @@ public class StudyServiceImpl implements StudyService {
                 .userId(userId)
                 .deckId(response.getDeckId())
                 .cardIds(idList)
-                .status("ACTIVE")
+                .status(SESSION_ACTIVE)
                 .startedAt(Instant.now())
                 .totalCards(idList.size())
                 .avgQualityRating(0.0f)

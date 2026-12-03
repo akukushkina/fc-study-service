@@ -25,4 +25,8 @@ public class ApplicationConstant {
 //    constants
     public static final String USER_ID = "X-User-Id";
 
+    //    session status
+    public static final String SESSION_ACTIVE = "ACTIVE";
+    public static final String SESSION_COMPLETED = "COMPLETED";
+
 }

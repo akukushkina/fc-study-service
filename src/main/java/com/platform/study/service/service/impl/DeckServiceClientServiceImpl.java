@@ -90,6 +90,8 @@ public class DeckServiceClientServiceImpl implements DeckServiceClientService {
         CardResponse cardInfo = webClient.get()
                 .uri(getCardInfoUrl, cardId)
                 .retrieve()
+                .onStatus(status -> status.value() == 404,
+                        resp -> Mono.error(new ResourceNotFoundException("Card not found: " + cardId)))
                 .onStatus(HttpStatusCode::is5xxServerError,
                         resp -> Mono.error(new ServiceUnavailableException("5xx error has been thrown while fetcing cards")))
                 .bodyToMono(CardResponse.class)
