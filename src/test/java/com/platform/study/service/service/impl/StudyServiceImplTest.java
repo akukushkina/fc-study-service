@@ -3,12 +3,15 @@ package com.platform.study.service.service.impl;
 import com.platform.study.service.entity.SessionEntity;
 import com.platform.study.service.exception.ForbiddenException;
 import com.platform.study.service.exception.ResourceNotFoundException;
+import com.platform.study.service.mapper.StudyMapperImpl;
 import com.platform.study.service.model.request.SessionRequest;
 import com.platform.study.service.model.response.DeckOwnerResponse;
 import com.platform.study.service.model.response.DueCard;
 import com.platform.study.service.model.response.SessionResponse;
+import com.platform.study.service.model.response.SessionStateResponse;
 import com.platform.study.service.repository.SessionRepository;
 import com.platform.study.service.service.DeckServiceClientService;
+import com.platform.study.service.service.SessionAccessGuard;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -16,9 +19,13 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
+import static com.platform.study.service.util.ApplicationConstant.MAX_CARDS_PER_SESSION;
 import static com.platform.study.service.util.ApplicationConstant.SESSION_ACTIVE;
+import static com.platform.study.service.util.ApplicationConstant.SESSION_COMPLETED;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -34,6 +41,7 @@ class StudyServiceImplTest {
 
     private static final String USER_ID = "user-1";
     private static final String DECK_ID = "deck-1";
+    private static final String SESSION_ID = "session-1";
 
     @Mock
     private DeckServiceClientService deckServiceClient;
@@ -44,7 +52,8 @@ class StudyServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        studyService = new StudyServiceImpl(deckServiceClient, sessionRepository);
+        studyService = new StudyServiceImpl(deckServiceClient, sessionRepository,
+                new SessionAccessGuard(sessionRepository), new StudyMapperImpl());
     }
 
     @Test
@@ -58,14 +67,15 @@ class StudyServiceImplTest {
     }
 
     @Test
-    void throwsNotFoundWhenNoCardsAreDue() {
-        // Flow 1 says this should be 200 with an empty list. ST-14 changes it; update this test then.
+    void returnsEmptyListAndCreatesNoSessionWhenNoCardsAreDue() {
         when(deckServiceClient.getDeckOwner(DECK_ID)).thenReturn(owner(USER_ID));
-        when(deckServiceClient.getDueCards(DECK_ID, 50)).thenReturn(List.of());
+        when(deckServiceClient.getDueCards(DECK_ID, MAX_CARDS_PER_SESSION)).thenReturn(List.of());
 
-        assertThatThrownBy(() -> studyService.fetchDueCards(USER_ID, request()))
-                .isInstanceOf(ResourceNotFoundException.class)
-                .hasMessageContaining(DECK_ID);
+        SessionResponse response = studyService.fetchDueCards(USER_ID, request());
+
+        assertThat(response.getSessionId()).isNull();
+        assertThat(response.getDueCards()).isEmpty();
+        assertThat(response.getMessage()).contains(DECK_ID);
         verifyNoInteractions(sessionRepository);
     }
 
@@ -73,7 +83,7 @@ class StudyServiceImplTest {
     void createsActiveSessionWithDueCards() {
         List<DueCard> dueCards = List.of(dueCard("card-1"), dueCard("card-2"));
         when(deckServiceClient.getDeckOwner(DECK_ID)).thenReturn(owner(USER_ID));
-        when(deckServiceClient.getDueCards(DECK_ID, 50)).thenReturn(dueCards);
+        when(deckServiceClient.getDueCards(DECK_ID, MAX_CARDS_PER_SESSION)).thenReturn(dueCards);
         when(sessionRepository.save(any(SessionEntity.class))).thenAnswer(call -> call.getArgument(0));
 
         SessionResponse response = studyService.fetchDueCards(USER_ID, request());
@@ -92,6 +102,45 @@ class StudyServiceImplTest {
 
         assertThat(response.getSessionId()).isEqualTo(session.getSessionId());
         assertThat(response.getDueCards()).isEqualTo(dueCards);
+        assertThat(response.getMessage()).isNull();
+    }
+
+    @Test
+    void getSessionReturnsSessionState() {
+        Instant started = Instant.parse("2026-12-01T10:00:00Z");
+        Instant completed = Instant.parse("2026-12-01T10:15:00Z");
+        when(sessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(SessionEntity.builder()
+                .sessionId(SESSION_ID).userId(USER_ID).deckId(DECK_ID).status(SESSION_COMPLETED)
+                .startedAt(started).completedAt(completed).totalCards(2).avgQualityRating(3.5f)
+                .cardIds(List.of("card-1", "card-2")).build()));
+
+        SessionStateResponse state = studyService.getSession(USER_ID, SESSION_ID);
+
+        assertThat(state.getSessionId()).isEqualTo(SESSION_ID);
+        assertThat(state.getDeckId()).isEqualTo(DECK_ID);
+        assertThat(state.getStatus()).isEqualTo(SESSION_COMPLETED);
+        assertThat(state.getStartedAt()).isEqualTo(started);
+        assertThat(state.getCompletedAt()).isEqualTo(completed);
+        assertThat(state.getTotalCards()).isEqualTo(2);
+        assertThat(state.getAvgQualityRating()).isEqualTo(3.5f);
+    }
+
+    @Test
+    void getSessionThrowsNotFoundForUnknownSession() {
+        when(sessionRepository.findById(SESSION_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> studyService.getSession(USER_ID, SESSION_ID))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessageContaining(SESSION_ID);
+    }
+
+    @Test
+    void getSessionThrowsForbiddenForOtherUser() {
+        when(sessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(SessionEntity.builder()
+                .sessionId(SESSION_ID).userId(USER_ID).build()));
+
+        assertThatThrownBy(() -> studyService.getSession("someone-else", SESSION_ID))
+                .isInstanceOf(ForbiddenException.class);
     }
 
     private static SessionRequest request() {

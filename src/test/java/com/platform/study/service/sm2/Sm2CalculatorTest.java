@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 
 class Sm2CalculatorTest {
@@ -67,6 +68,12 @@ class Sm2CalculatorTest {
         Sm2Result result = calculator.calculate(1.35f, 5, 3);
 
         assertThat(result.easeFactor()).isCloseTo(1.3f, within(DELTA));
+    }
+
+    @Test
+    void rejectsRatingOutsideZeroToFive() {
+        assertThatThrownBy(() -> calculator.calculate(2.5f, 6, 6)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> calculator.calculate(2.5f, 6, -1)).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

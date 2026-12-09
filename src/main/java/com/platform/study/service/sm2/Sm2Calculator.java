@@ -15,6 +15,11 @@ public class Sm2Calculator {
 
     public Sm2Result calculate(float easeFactor, int interval, int quality) {
 
+        // The API already rejects ratings outside 0 to 5 (@Min/@Max on ReviewRequest); this guards other callers.
+        if (quality < 0 || quality > 5) {
+            throw new IllegalArgumentException("Quality rating must be between 0 and 5, was " + quality);
+        }
+
         int newInterval;
         float newEaseFactor;
 

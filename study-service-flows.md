@@ -7,11 +7,11 @@
 ```mermaid
 flowchart TD
     A([POST /api/v1/sessions\nBody: deckId]) --> B[Extract X-User-Id header]
-    B --> C{Feign: GET /internal/decks/deckId/owner\nDoes deck exist?}
+    B --> C{WebClient: GET /internal/decks/deckId/owner\nDoes deck exist?}
     C -- No / 404 --> D[Return HTTP 404\nDeck not found]
     C -- Yes --> E{Deck ownerId\n== X-User-Id?}
     E -- No --> F[Return HTTP 403\nForbidden]
-    E -- Yes --> G[Feign: GET /internal/decks/deckId/due-cards?limit=50]
+    E -- Yes --> G[WebClient: GET /internal/decks/deckId/due-cards?limit=50]
     G --> H{Due cards\nreturned > 0?}
     H -- No --> I[Return HTTP 200\nEmpty card list\nMessage: no cards due]
     H -- Yes --> J[Create StudySession document\nstatus = ACTIVE\nstartedAt = now\nstorecard IDs in session]
@@ -36,18 +36,19 @@ flowchart TD
     J -- No --> K[Return HTTP 409\nCard not in session]
     J -- Yes --> L{Card already\nreviewed in\nthis session?}
     L -- Yes --> M[Return HTTP 409\nCard already reviewed]
-    L -- No --> N{qualityRating\n< 3?}
-    N -- Yes --> O[SM-2 failure branch\nnewInterval = 1\nnewEF = max 1.3 current EF]
+    L -- No --> L2[WebClient: GET /internal/cards/cardId\ncurrent interval and EF\nnew card: EF 2.5, interval 0]
+    L2 --> N{qualityRating\n< 3?}
+    N -- Yes --> O[SM-2 failure branch\nnewInterval = 1\nnewEF = current EF]
     N -- No --> P[SM-2 success branch\nnewInterval = max 1 round interval × EF\nnewEF = max 1.3 EF + delta formula]
-    O --> Q[Feign: PATCH /internal/cards/cardId/sm2\nUpdate interval, EF, nextReviewDate]
+    O --> Q[WebClient: PATCH /internal/cards/cardId/sm2\nUpdate interval, EF, nextReviewDate]
     P --> Q
     Q --> R[Persist Review document\nwith before/after SM-2 state]
     R --> S{All cards in\nsession reviewed?}
-    S -- No --> T[Return HTTP 201\nReview recorded]
-    S -- Yes --> U[Mark session COMPLETED\nRecord completedAt timestamp]
-    U --> V[Publish study.session.completed\nevent to Kafka]
-    V --> W[Publish card.reviewed event\nto Kafka for each reviewed card]
-    W --> T
+    S -- No --> T[Return HTTP 201\nReview recorded\nsessionStatus ACTIVE]
+    S -- Yes --> U[Mark session COMPLETED\nRecord completedAt and avgQualityRating]
+    U --> V[Planned: publish study.session.completed\nevent to Kafka]
+    V --> W[Planned: publish card.reviewed event\nto Kafka for each reviewed card]
+    W --> T2[Return HTTP 201\nReview recorded\nsessionStatus COMPLETED]
 ```
 
 ---
@@ -81,7 +82,7 @@ flowchart TD
 
 ---
 
-## 5. Kafka Event Publishing (on session completion)
+## 5. Kafka Event Publishing (on session completion) — planned, not implemented yet
 
 ```mermaid
 flowchart TD

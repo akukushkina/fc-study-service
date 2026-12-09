@@ -17,7 +17,7 @@ public class Sm2ServiceImpl implements Sm2Service {
     }
 
     @Override
-    public Sm2Result getSm2Result(Float easeFactor, Integer interval, int qualityRating) {
+    public Sm2Result getSm2Result(float easeFactor, int interval, int qualityRating) {
 
         Sm2Result sm2Result = sm2Calculator.calculate(easeFactor, interval, qualityRating);
         log.info("Calculator results are: {}", sm2Result);

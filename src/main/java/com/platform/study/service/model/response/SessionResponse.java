@@ -5,7 +5,6 @@ import lombok.Builder;
 import lombok.Data;
 import lombok.NoArgsConstructor;
 
-import java.time.Instant;
 import java.util.List;
 
 @Data
@@ -13,6 +12,9 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class SessionResponse {
+    /** Null when no cards are due, because no session is created then. */
     private String sessionId;
-    List<DueCard> dueCards;
+    private List<DueCard> dueCards;
+    /** Set only when no cards are due. */
+    private String message;
 }

@@ -2,22 +2,24 @@ package com.platform.study.service.service.impl;
 
 import com.platform.study.service.entity.SessionEntity;
 import com.platform.study.service.exception.ForbiddenException;
-import com.platform.study.service.exception.ResourceNotFoundException;
+import com.platform.study.service.mapper.StudyMapper;
 import com.platform.study.service.model.request.SessionRequest;
 import com.platform.study.service.model.response.DeckOwnerResponse;
 import com.platform.study.service.model.response.DueCard;
 import com.platform.study.service.model.response.SessionResponse;
+import com.platform.study.service.model.response.SessionStateResponse;
 import com.platform.study.service.repository.SessionRepository;
 import com.platform.study.service.service.DeckServiceClientService;
+import com.platform.study.service.service.SessionAccessGuard;
 import com.platform.study.service.service.StudyService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
+import static com.platform.study.service.util.ApplicationConstant.MAX_CARDS_PER_SESSION;
 import static com.platform.study.service.util.ApplicationConstant.SESSION_ACTIVE;
 
 @Service
@@ -26,55 +28,63 @@ public class StudyServiceImpl implements StudyService {
 
     private final DeckServiceClientService deckServiceClient;
     private final SessionRepository sessionRepository;
+    private final SessionAccessGuard sessionAccessGuard;
+    private final StudyMapper studyMapper;
 
-    public StudyServiceImpl(DeckServiceClientService deckServiceClient, SessionRepository sessionRepository) {
+    public StudyServiceImpl(DeckServiceClientService deckServiceClient,
+                            SessionRepository sessionRepository,
+                            SessionAccessGuard sessionAccessGuard,
+                            StudyMapper studyMapper) {
         this.deckServiceClient = deckServiceClient;
         this.sessionRepository = sessionRepository;
+        this.sessionAccessGuard = sessionAccessGuard;
+        this.studyMapper = studyMapper;
     }
 
     @Override
     public SessionResponse fetchDueCards(String userId, SessionRequest sessionRequest) {
+        String deckId = sessionRequest.getDeckId();
 
-        DeckOwnerResponse response = deckServiceClient.getDeckOwner(sessionRequest.getDeckId());
-        log.info("deck-card-service returned owner={}, requesting userId={}, response={}", response.getUserId(), userId, response);
+        DeckOwnerResponse owner = deckServiceClient.getDeckOwner(deckId);
+        log.info("deck-card-service returned owner={} for deck={}, requesting userId={}", owner.getUserId(), deckId, userId);
 
-
-        if(!userId.equals(response.getUserId())){
-            throw new ForbiddenException("UserId is not matching with ownerId");
-        }
-        List<DueCard> cardList = deckServiceClient.getDueCards(sessionRequest.getDeckId(), 50);
-
-        if(cardList.isEmpty()){
-            throw new ResourceNotFoundException("No cards found for study for deck: " + sessionRequest.getDeckId());
+        if (!userId.equals(owner.getUserId())) {
+            throw new ForbiddenException("Deck " + deckId + " does not belong to user: " + userId);
         }
 
-        List<String> idList = new ArrayList<>();
+        List<DueCard> dueCards = deckServiceClient.getDueCards(deckId, MAX_CARDS_PER_SESSION);
 
-        for(DueCard item : cardList){
-            idList.add(item.getId());
+        // Flow 1: no due cards is a normal outcome, not an error. No session is created.
+        if (dueCards.isEmpty()) {
+            return SessionResponse.builder()
+                    .dueCards(List.of())
+                    .message("No cards due for deck: " + deckId)
+                    .build();
         }
+
+        List<String> cardIds = dueCards.stream().map(DueCard::getId).toList();
 
         SessionEntity sessionEntity = SessionEntity.builder()
                 .sessionId(UUID.randomUUID().toString())
                 .userId(userId)
-                .deckId(response.getDeckId())
-                .cardIds(idList)
+                .deckId(deckId)
+                .cardIds(cardIds)
                 .status(SESSION_ACTIVE)
                 .startedAt(Instant.now())
-                .totalCards(idList.size())
+                .totalCards(cardIds.size())
                 .avgQualityRating(0.0f)
                 .build();
 
+        SessionEntity saved = sessionRepository.save(sessionEntity);
 
-        SessionEntity savedEntity = sessionRepository.save(sessionEntity);
-
-        SessionResponse sessionResponse = SessionResponse.builder()
-                .sessionId(savedEntity.getSessionId())
-                .dueCards(cardList)
+        return SessionResponse.builder()
+                .sessionId(saved.getSessionId())
+                .dueCards(dueCards)
                 .build();
-
-        return sessionResponse;
     }
 
-
+    @Override
+    public SessionStateResponse getSession(String userId, String sessionId) {
+        return studyMapper.mapToSessionStateResponse(sessionAccessGuard.getOwnedSession(sessionId, userId));
+    }
 }

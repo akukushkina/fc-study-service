@@ -15,8 +15,10 @@ import org.springframework.http.MediaType;
 import org.springframework.web.reactive.function.client.ClientRequest;
 import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientRequestException;
 import reactor.core.publisher.Mono;
 
+import java.net.ConnectException;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -67,7 +69,29 @@ class DeckServiceClientServiceImplTest {
 
         assertThat(lastRequest.method()).isEqualTo(HttpMethod.GET);
         assertThat(lastRequest.url().getPath()).isEqualTo("/internal/decks/deck-1/due-cards");
+        assertThat(lastRequest.url().getQuery()).isEqualTo("limit=50");
         assertThat(cards).extracting(DueCard::getId).containsExactly("card-1", "card-2");
+    }
+
+    @Test
+    void getDueCardsReturnsEmptyListForEmptyBody() {
+        DeckServiceClientServiceImpl client = clientRespondingWith(HttpStatus.OK, null);
+
+        assertThat(client.getDueCards("deck-1", 50)).isEmpty();
+    }
+
+    @Test
+    void connectionFailureBecomesServiceUnavailable() {
+        WebClient webClient = WebClient.builder()
+                .baseUrl("http://deck-card-service")
+                .exchangeFunction(request -> Mono.error(new WebClientRequestException(
+                        new ConnectException("Connection refused"), request.method(), request.url(), request.headers())))
+                .build();
+        DeckServiceClientServiceImpl client = new DeckServiceClientServiceImpl(webClient);
+
+        assertThatThrownBy(() -> client.getCard("card-1"))
+                .isInstanceOf(ServiceUnavailableException.class)
+                .hasMessageContaining("card-1");
     }
 
     @Test

@@ -17,6 +17,7 @@ import com.platform.study.service.model.sm2.Sm2UpdateRequest;
 import com.platform.study.service.repository.ReviewRepository;
 import com.platform.study.service.repository.SessionRepository;
 import com.platform.study.service.service.DeckServiceClientService;
+import com.platform.study.service.service.SessionAccessGuard;
 import com.platform.study.service.service.Sm2Service;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -64,7 +65,46 @@ class ReviewServiceImplTest {
     @BeforeEach
     void setUp() {
         reviewService = new ReviewServiceImpl(sessionRepository, reviewRepository, sm2Service,
-                deckServiceClient, new StudyMapperImpl());
+                deckServiceClient, new StudyMapperImpl(), new SessionAccessGuard(sessionRepository));
+    }
+
+    @Test
+    void usesDefaultSm2ValuesWhenCardHasNeverBeenReviewed() {
+        LocalDate nextReview = LocalDate.now().plusDays(1);
+        when(sessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(activeSession(2)));
+        when(reviewRepository.existsBySessionIdAndCardId(SESSION_ID, CARD_ID)).thenReturn(false);
+        when(deckServiceClient.getCard(CARD_ID)).thenReturn(CardResponse.builder().id(CARD_ID).build());
+        when(sm2Service.getSm2Result(2.5f, 0, 4)).thenReturn(new Sm2Result(2.5f, 1, nextReview));
+        when(reviewRepository.findAllBySessionId(SESSION_ID)).thenReturn(List.of(review(4)));
+
+        reviewService.reviewCard(USER_ID, request(CARD_ID, 4), SESSION_ID);
+
+        ArgumentCaptor<ReviewsEntity> saved = ArgumentCaptor.forClass(ReviewsEntity.class);
+        verify(reviewRepository).save(saved.capture());
+        assertThat(saved.getValue().getPreviousEaseFactor()).isEqualTo(2.5f);
+        assertThat(saved.getValue().getPreviousInterval()).isZero();
+    }
+
+    @Test
+    void getReviewsReturnsSessionReviewsInOrder() {
+        when(sessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(activeSession(2)));
+        ReviewsEntity first = ReviewsEntity.builder().reviewId("r1").cardId(CARD_ID).qualityRating(4).build();
+        ReviewsEntity second = ReviewsEntity.builder().reviewId("r2").cardId(OTHER_CARD_ID).qualityRating(2).build();
+        when(reviewRepository.findAllBySessionIdOrderByReviewedAtAsc(SESSION_ID)).thenReturn(List.of(first, second));
+
+        List<ReviewResponse> reviews = reviewService.getReviews(USER_ID, SESSION_ID);
+
+        assertThat(reviews).extracting(ReviewResponse::getReviewId).containsExactly("r1", "r2");
+        assertThat(reviews).extracting(ReviewResponse::getQualityRating).containsExactly(4, 2);
+    }
+
+    @Test
+    void getReviewsRejectsOtherUser() {
+        when(sessionRepository.findById(SESSION_ID)).thenReturn(Optional.of(activeSession(2)));
+
+        assertThatThrownBy(() -> reviewService.getReviews("someone-else", SESSION_ID))
+                .isInstanceOf(ForbiddenException.class);
+        verify(reviewRepository, never()).findAllBySessionIdOrderByReviewedAtAsc(any());
     }
 
     @Test

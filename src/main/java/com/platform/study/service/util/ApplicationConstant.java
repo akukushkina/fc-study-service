@@ -29,4 +29,9 @@ public class ApplicationConstant {
     public static final String SESSION_ACTIVE = "ACTIVE";
     public static final String SESSION_COMPLETED = "COMPLETED";
 
+    //    study rules
+    public static final int MAX_CARDS_PER_SESSION = 50;
+    public static final float DEFAULT_EASE_FACTOR = 2.5f;
+    public static final int DEFAULT_INTERVAL = 0;
+
 }

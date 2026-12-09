@@ -1,14 +1,19 @@
 package com.platform.study.service.exception;
 
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.validation.FieldError;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.LocalDateTime;
 import java.util.stream.Collectors;
@@ -61,6 +66,33 @@ public class GlobalControllerAdvice {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage(), request);
     }
 
+    // Two identical reviews arriving at once both pass the existsBy check; the unique index stops the second.
+    @ExceptionHandler(DuplicateKeyException.class)
+    public ResponseEntity<ErrorResponse> handleDuplicateKeyException(DuplicateKeyException ex, WebRequest request) {
+        return buildResponse(HttpStatus.CONFLICT, "The card has been already reviewed", request);
+    }
+
+    @ExceptionHandler(MissingRequestHeaderException.class)
+    public ResponseEntity<ErrorResponse> handleMissingHeader(MissingRequestHeaderException ex, WebRequest request) {
+        return buildResponse(HttpStatus.BAD_REQUEST, "Missing required header: " + ex.getHeaderName(), request);
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleUnreadableBody(HttpMessageNotReadableException ex, WebRequest request) {
+        return buildResponse(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON", request);
+    }
+
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<ErrorResponse> handleNoResourceFound(NoResourceFoundException ex, WebRequest request) {
+        log.debug("No endpoint for path: {}", ex.getResourcePath());
+        return buildResponse(HttpStatus.NOT_FOUND, "No endpoint for path: /" + ex.getResourcePath(), request);
+    }
+
+    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
+    public ResponseEntity<ErrorResponse> handleMethodNotSupported(HttpRequestMethodNotSupportedException ex, WebRequest request) {
+        return buildResponse(HttpStatus.METHOD_NOT_ALLOWED, ex.getMessage(), request);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneralException(Exception ex, WebRequest request) {
         log.error("Unexpected error occurred: ", ex);
@@ -71,12 +103,7 @@ public class GlobalControllerAdvice {
     public ResponseEntity<ErrorResponse> handleValidationErrors(HandlerMethodValidationException ex, WebRequest request) {
         String errors = ex.getAllValidationResults().stream()
                 .flatMap(result -> result.getResolvableErrors().stream())
-                .map(error -> {
-                    String paramName = error instanceof FieldError fieldError
-                            ? fieldError.getField()
-                            : error.getDefaultMessage();
-                    return error.getDefaultMessage();
-                })
+                .map(error -> error.getDefaultMessage())
                 .collect(Collectors.joining(", "));
 
         return buildResponse(HttpStatus.BAD_REQUEST, errors, request);

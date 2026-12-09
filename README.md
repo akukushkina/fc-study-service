@@ -1,28 +1,56 @@
 # Design Document — Study Service
 
-**Technology**: Spring Boot 3.3, Java 21, Spring Data MongoDB, OpenFeign, Apache Kafka  
-**Exposes (via gateway)**:
-- `POST /api/v1/sessions` — start session
-- `GET  /api/v1/sessions/{sessionId}`
-- `POST /api/v1/sessions/{sessionId}/reviews` — submit review
-- `GET  /api/v1/sessions/{sessionId}/reviews`
+**Technology**: Spring Boot 3.3, Java 21, Spring Data MongoDB, Spring WebClient, MapStruct  
+**Exposes (via gateway)**. Every request needs the `X-User-Id` header.
 
-**Feign clients**:
-- `DeckCardServiceClient` → deck-card-service
-    - `GET /internal/decks/{deckId}/due-cards?limit=50`
-    - `PATCH /internal/cards/{cardId}/sm2` — update SM-2 state post-review
+| Endpoint | Success | Errors |
+|---|---|---|
+| `POST /api/v1/sessions` — body `{deckId}` | 201 session id + due cards; 200 with empty list and `message` if nothing is due | 400, 403 not your deck, 404 deck not found, 503 |
+| `GET  /api/v1/sessions/{sessionId}` | 200 status, startedAt, completedAt, totalCards, avgQualityRating | 404, 403 |
+| `POST /api/v1/sessions/{sessionId}/reviews` — body `{cardId, qualityRating 0-5}` | 201 new interval, ease factor, next review date, `sessionStatus` | 400, 403, 404, 409 not active / card not in session / already reviewed, 503 |
+| `GET  /api/v1/sessions/{sessionId}/reviews` | 200 list of reviews, oldest first | 404, 403 |
 
-**Kafka produced topics**: `study.session.completed`, `card.reviewed`, `streak.updated`
+**Calls to deck-card-service** (`DeckServiceClientService`, WebClient, connect timeout 2s, response timeout 5s):
+- `GET /internal/decks/{deckId}/owner`
+- `GET /internal/decks/{deckId}/due-cards?limit=50`
+- `GET /internal/cards/{cardId}` — current SM-2 state of a card
+- `PATCH /internal/cards/{cardId}/sm2` — save the new SM-2 state after a review
+
+deck-card-service 404 becomes 404; 5xx, connection failures and timeouts become 503.
+
+> The original design used OpenFeign. The service uses Spring WebClient (blocking calls) instead; the contracts are the same.
+
+**Kafka produced topics** (planned, not implemented yet): `study.session.completed`, `card.reviewed`
+
+**SM-2 variant**: quality 3–5 → `interval = max(1, round(interval × EF))`, EF updated and floored at 1.3; quality 0–2 → interval 1, EF unchanged. Next review date = today + interval. New cards default to EF 2.5, interval 0.
 
 **Key components**:
 
 | Component | Responsibility |
 |---|---|
-| `StudySessionService` | Creates sessions, fetches due cards via Feign, enforces 50-card cap, manages session state machine (ACTIVE → COMPLETED) |
-| `ReviewService` | Records review, delegates to `Sm2Calculator`, calls Feign to update card SM-2 state |
-| `Sm2Calculator` | **Pure function**: computes new Interval and EaseFactor from current state + quality rating |
-| `SessionCompletionHandler` | Publishes `study.session.completed` and `card.reviewed` events to Kafka |
-| `SessionStateGuard` | Rejects out-of-session or duplicate reviews with HTTP 409 |
+| `StudyServiceImpl` | Creates sessions, checks deck ownership, fetches up to 50 due cards, returns session state |
+| `ReviewServiceImpl` | Validates the review, calls `Sm2Calculator`, PATCHes the card, saves the review, completes the session (ACTIVE → COMPLETED) when the last card is reviewed |
+| `Sm2Calculator` | **Pure function**: computes new interval, ease factor and next review date from current state + quality rating |
+| `SessionAccessGuard` | Loads a session and rejects other users (404 / 403) |
+| `DeckServiceClientServiceImpl` | WebClient calls to deck-card-service and error mapping |
+| `ReviewsEntity` unique index on `sessionId + cardId` | Backs up the duplicate-review check (409) when two requests arrive at once |
+
+## Running locally
+
+Requirements: Java 21, Maven, MongoDB on `localhost:27017`, deck-card-service on `localhost:8080`.
+
+```
+mvn spring-boot:run          # service on http://localhost:8082, Swagger UI at /swagger-ui.html
+mvn test                     # unit tests, no database needed
+docker compose up --build    # service + MongoDB; reaches deck-card-service on the host
+```
+
+| Environment variable | Default | Purpose |
+|---|---|---|
+| `MONGODB_URI` | `mongodb://localhost:27017/study_db` | Database; in Kubernetes comes from a Secret |
+| `DECK_SERVICE_URL` | `http://localhost:8080` | deck-card-service base URL |
+| `DECK_SERVICE_CONNECT_TIMEOUT_MS` / `DECK_SERVICE_RESPONSE_TIMEOUT_MS` | `2000` / `5000` | WebClient timeouts |
+| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated browser origins allowed to call `/api/**` directly |
 
 ---
 
