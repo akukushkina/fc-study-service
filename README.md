@@ -52,6 +52,8 @@ docker compose up --build    # service + MongoDB; reaches deck-card-service on t
 | `DECK_SERVICE_CONNECT_TIMEOUT_MS` / `DECK_SERVICE_RESPONSE_TIMEOUT_MS` | `2000` / `5000` | WebClient timeouts |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated browser origins allowed to call `/api/**` directly |
 
+**Frontend:** `fc-frontend/` is the study UI (React + Vite, port 5174). See `fc-frontend/README.md`.
+
 ---
 
 ## This microservice is one of Flashcard app
