@@ -1,0 +1,101 @@
+# Updates the AWS demo (fc-infrastructure/environments/demo): builds the image, scans it, pushes it to ECR and
+# restarts the stack on the demo instance, which recreates the containers whose image changed.
+# Called by CI after a push to develop passed every check, or started by hand from develop.
+# If the instance is stopped, the image is still pushed; the instance picks it up at its next start.
+name: Deploy to demo
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-demo-study-service
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-west-1
+  ROLE: arn:aws:iam::637107289291:role/flashcards-demo-deploy
+  SERVICE: study-service
+
+jobs:
+  deploy:
+    name: Build, push, restart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      - name: Build the images
+        id: build
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          TAG="${GITHUB_SHA::12}"
+          IMAGES="$REGISTRY/fc-demo/$SERVICE"
+          docker build -t "$REGISTRY/fc-demo/$SERVICE:demo" -t "$REGISTRY/fc-demo/$SERVICE:$TAG" .
+          # deck-card-service also holds the web app.
+          if [ -f fc-frontend/Dockerfile ]; then
+            docker build -t "$REGISTRY/fc-demo/web:demo" -t "$REGISTRY/fc-demo/web:$TAG" fc-frontend
+            IMAGES="$IMAGES $REGISTRY/fc-demo/web"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "images=$IMAGES" >> "$GITHUB_OUTPUT"
+
+      - name: Scan the service image before pushing it
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.ecr.outputs.registry }}/fc-demo/${{ env.SERVICE }}:${{ steps.build.outputs.tag }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Push the images
+        env:
+          IMAGES: ${{ steps.build.outputs.images }}
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          for image in $IMAGES; do
+            docker push --quiet "$image:$TAG"
+            docker push --quiet "$image:demo"
+          done
+
+      - name: Restart the stack on the demo instance
+        run: |
+          INSTANCE=$(aws ec2 describe-instances \
+            --filters Name=tag:Name,Values=flashcards-demo Name=instance-state-name,Values=running \
+            --query 'Reservations[].Instances[].InstanceId' --output text)
+          if [ -z "$INSTANCE" ] || [ "$INSTANCE" = "None" ]; then
+            echo "::notice::The demo instance is not running. The new image is in ECR and is used at its next start (./demo.ps1 start)."
+            exit 0
+          fi
+          COMMAND=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name FlashcardsDemoRestart \
+            --comment "$GITHUB_REPOSITORY $GITHUB_SHA" --query Command.CommandId --output text)
+          echo "Restart $COMMAND on $INSTANCE"
+          for _ in $(seq 1 60); do
+            sleep 5
+            STATUS=$(aws ssm get-command-invocation --command-id "$COMMAND" --instance-id "$INSTANCE" \
+              --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in
+              Pending|InProgress|Delayed) ;;
+              *) break ;;
+            esac
+          done
+          aws ssm get-command-invocation --command-id "$COMMAND" --instance-id "$INSTANCE" \
+            --query '[Status, StandardOutputContent, StandardErrorContent]' --output text
+          if [ "$STATUS" != "Success" ]; then
+            echo "::error::Restarting the stack failed ($STATUS). See journalctl -u flashcards on the instance."
+            exit 1
+          fi
+          echo "::notice::Deployed ${GITHUB_SHA::12} to the demo."

@@ -1,6 +1,6 @@
 # Checks every push and pull request: tests with a coverage gate, static analysis, leaked secrets,
-# vulnerable dependencies and a vulnerable image. A push to develop that passes all of them is deployed to AWS
-# (job deploy, workflow deploy.yml). main is the source of truth and changes reach it by pull request from develop.
+# vulnerable dependencies and a vulnerable image. A push to develop that passes all of them is deployed to the AWS demo
+# (job deploy, workflow deploy-demo.yml; deploy.yml rolls out to EKS and is started by hand). main is the source of truth and changes reach it by pull request from develop.
 #
 # Third-party actions are pinned to commit SHAs: tags can be moved (the trivy-action tags were, in March 2026).
 name: CI
@@ -104,10 +104,10 @@ jobs:
           exit-code: '1'
 
   deploy:
-    name: Deploy to AWS
+    name: Deploy to AWS demo
     needs: [ build, secrets, dependencies, image ]
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     permissions:
       id-token: write
       contents: read
-    uses: ./.github/workflows/deploy.yml
+    uses: ./.github/workflows/deploy-demo.yml

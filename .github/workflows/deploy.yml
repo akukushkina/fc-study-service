@@ -1,10 +1,9 @@
-# Builds the image, scans it, pushes it to ECR and rolls it out to EKS. Called by CI after a push to develop passed
-# every check (the commit CI tested is the one deployed), or started by hand (Actions, Deploy, Run workflow).
+# Builds the image, scans it, pushes it to ECR and rolls it out to EKS (fc-infrastructure/environments/dev).
+# Started by hand (Actions, Deploy, Run workflow) once that environment exists. CI deploys to the demo instead.
 # If the new pods do not become ready within 120 seconds, the deployment is rolled back.
 name: Deploy
 
 on:
-  workflow_call:
   workflow_dispatch:
 
 permissions:
