@@ -3,6 +3,7 @@ package com.platform.study.service.service.impl;
 import com.platform.study.service.entity.SessionEntity;
 import com.platform.study.service.exception.ForbiddenException;
 import com.platform.study.service.mapper.StudyMapper;
+import com.platform.study.service.metrics.StudyMetrics;
 import com.platform.study.service.model.request.SessionRequest;
 import com.platform.study.service.model.response.DeckOwnerResponse;
 import com.platform.study.service.model.response.DueCard;
@@ -30,11 +31,14 @@ public class StudyServiceImpl implements StudyService {
     private final SessionRepository sessionRepository;
     private final SessionAccessGuard sessionAccessGuard;
     private final StudyMapper studyMapper;
+    private final StudyMetrics metrics;
 
     public StudyServiceImpl(DeckServiceClientService deckServiceClient,
                             SessionRepository sessionRepository,
                             SessionAccessGuard sessionAccessGuard,
-                            StudyMapper studyMapper) {
+                            StudyMapper studyMapper,
+                            StudyMetrics metrics) {
+        this.metrics = metrics;
         this.deckServiceClient = deckServiceClient;
         this.sessionRepository = sessionRepository;
         this.sessionAccessGuard = sessionAccessGuard;
@@ -56,6 +60,7 @@ public class StudyServiceImpl implements StudyService {
 
         // Flow 1: no due cards is a normal outcome, not an error. No session is created.
         if (dueCards.isEmpty()) {
+            metrics.noCardsDue();
             return SessionResponse.builder()
                     .dueCards(List.of())
                     .message("No cards due for deck: " + deckId)
@@ -76,6 +81,7 @@ public class StudyServiceImpl implements StudyService {
                 .build();
 
         SessionEntity saved = sessionRepository.save(sessionEntity);
+        metrics.sessionStarted();
 
         return SessionResponse.builder()
                 .sessionId(saved.getSessionId())

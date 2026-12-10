@@ -16,7 +16,10 @@ import com.platform.study.service.model.sm2.Sm2Result;
 import com.platform.study.service.model.sm2.Sm2UpdateRequest;
 import com.platform.study.service.repository.ReviewRepository;
 import com.platform.study.service.repository.SessionRepository;
+import com.platform.study.service.model.event.CardReviewedEvent;
+import com.platform.study.service.model.event.SessionCompletedEvent;
 import com.platform.study.service.service.DeckServiceClientService;
+import com.platform.study.service.service.EventPublisherService;
 import com.platform.study.service.service.SessionAccessGuard;
 import com.platform.study.service.service.Sm2Service;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +49,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ReviewServiceImplTest {
 
+    private final io.micrometer.core.instrument.simple.SimpleMeterRegistry meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+
     private static final String USER_ID = "user-1";
     private static final String SESSION_ID = "session-1";
     private static final String CARD_ID = "card-1";
@@ -59,13 +64,16 @@ class ReviewServiceImplTest {
     private Sm2Service sm2Service;
     @Mock
     private DeckServiceClientService deckServiceClient;
+    @Mock
+    private EventPublisherService eventPublisher;
 
     private ReviewServiceImpl reviewService;
 
     @BeforeEach
     void setUp() {
         reviewService = new ReviewServiceImpl(sessionRepository, reviewRepository, sm2Service,
-                deckServiceClient, new StudyMapperImpl(), new SessionAccessGuard(sessionRepository));
+                deckServiceClient, new StudyMapperImpl(), new SessionAccessGuard(sessionRepository), eventPublisher,
+                new com.platform.study.service.metrics.StudyMetrics(meters));
     }
 
     @Test
@@ -189,6 +197,14 @@ class ReviewServiceImplTest {
         assertThat(review.getReviewedAt()).isNotNull();
 
         verify(sessionRepository, never()).save(any());
+        verify(eventPublisher, never()).publishSessionCompleted(any());
+        ArgumentCaptor<CardReviewedEvent> reviewed = ArgumentCaptor.forClass(CardReviewedEvent.class);
+        verify(eventPublisher).publishCardReviewed(reviewed.capture());
+        assertThat(reviewed.getValue().userId()).isEqualTo(USER_ID);
+        assertThat(reviewed.getValue().sessionId()).isEqualTo(SESSION_ID);
+        assertThat(reviewed.getValue().deckId()).isEqualTo("deck-1");
+        assertThat(reviewed.getValue().cardId()).isEqualTo(CARD_ID);
+        assertThat(reviewed.getValue().qualityRating()).isEqualTo(3);
         assertThat(response.getReviewId()).isEqualTo(review.getReviewId());
         assertThat(response.getCardId()).isEqualTo(CARD_ID);
         assertThat(response.getNewInterval()).isEqualTo(15);
@@ -210,6 +226,17 @@ class ReviewServiceImplTest {
         assertThat(savedSession.getValue().getCompletedAt()).isNotNull();
         assertThat(savedSession.getValue().getAvgQualityRating()).isEqualTo(3.5f);
         assertThat(response.getSessionStatus()).isEqualTo(SESSION_COMPLETED);
+        assertThat(meters.get("study.sessions.completed").counter().count()).isEqualTo(1.0);
+        assertThat(meters.get("study.reviews").tag("quality", "5").counter().count()).isEqualTo(1.0);
+        assertThat(meters.get("study.session.cards").summary().totalAmount()).isEqualTo(2.0);
+
+        ArgumentCaptor<SessionCompletedEvent> completed = ArgumentCaptor.forClass(SessionCompletedEvent.class);
+        verify(eventPublisher).publishSessionCompleted(completed.capture());
+        assertThat(completed.getValue().sessionId()).isEqualTo(SESSION_ID);
+        assertThat(completed.getValue().userId()).isEqualTo(USER_ID);
+        assertThat(completed.getValue().totalCardsReviewed()).isEqualTo(2);
+        assertThat(completed.getValue().avgQualityRating()).isEqualTo(3.5f);
+        verify(eventPublisher).publishCardReviewed(any());
     }
 
     @Test
@@ -222,6 +249,7 @@ class ReviewServiceImplTest {
                 .isInstanceOf(ServiceUnavailableException.class);
         verify(reviewRepository, never()).save(any());
         verify(sessionRepository, never()).save(any());
+        verifyNoInteractions(eventPublisher);
     }
 
     private void stubCardAndCalculation(SessionEntity session, Sm2Result result, int quality) {

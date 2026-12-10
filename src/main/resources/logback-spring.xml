@@ -16,8 +16,8 @@
 
                 <!-- MDC fields populated by OpenTelemetry Java Agent automatically.
                      These allow you to correlate logs with traces in Grafana/Jaeger. -->
-                <includeMdcKeyName>traceId</includeMdcKeyName>
-                <includeMdcKeyName>spanId</includeMdcKeyName>
+                <includeMdcKeyName>trace_id</includeMdcKeyName>
+                <includeMdcKeyName>span_id</includeMdcKeyName>
 
                 <!-- userId is set manually in your code via MDC.put("userId", userId).
                      Add it at the start of each controller method or via a filter. -->

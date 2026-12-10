@@ -1,44 +1,78 @@
-name: Build and Deploy to AWS ECR
+# Builds the image, scans it, pushes it to ECR and rolls it out to EKS. Called by CI after a push to develop passed
+# every check (the commit CI tested is the one deployed), or started by hand (Actions, Deploy, Run workflow).
+# If the new pods do not become ready within 120 seconds, the deployment is rolled back.
+name: Deploy
 
 on:
-  push:
-    branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   id-token: write
   contents: read
 
+concurrency:
+  group: deploy-study-service
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-west-1
+  CLUSTER_NAME: fc-flashcards-cluster
+  REPOSITORY: fc/fc-study-service
+  DEPLOYMENT: study-service
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
 
-      - name: Configure AWS Credentials
-        uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
           role-to-assume: arn:aws:iam::637107289291:role/github-actions-study-service
-          aws-region: eu-west-1
+          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Login to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
-      - name: Build, tag, and push image to Amazon ECR
+      - name: Build the image
+        id: image
         env:
-          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-          REPOSITORY: fc/fc-study-service
-          IMAGE_TAG: ${{ github.sha }}
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          SHA: ${{ github.sha }}
         run: |
-          IMAGE_URI="$REGISTRY/$REPOSITORY"
+          TAG="${SHA::12}-${{ github.run_number }}"
+          IMAGE="$REGISTRY/$REPOSITORY"
+          docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
 
-          docker build \
-            -t "$IMAGE_URI:$IMAGE_TAG" \
-            -t "$IMAGE_URI:latest" \
-            .
+      - name: Scan the image before pushing it
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: ${{ steps.image.outputs.image }}:${{ steps.image.outputs.tag }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
 
-          docker push "$IMAGE_URI:$IMAGE_TAG"
-          docker push "$IMAGE_URI:latest"
+      - name: Push the image
+        run: |
+          docker push "${{ steps.image.outputs.image }}:${{ steps.image.outputs.tag }}"
+          docker push "${{ steps.image.outputs.image }}:latest"
+
+      - name: Deploy to EKS
+        env:
+          TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          aws eks update-kubeconfig --name "$CLUSTER_NAME" --region "$AWS_REGION"
+          sed -i "s|newTag: .*|newTag: $TAG|" k8s/kustomization.yaml
+          kubectl apply -k k8s
+          if ! kubectl -n flashcards rollout status "deployment/$DEPLOYMENT" --timeout=120s; then
+            echo "::error::The new version did not become ready, rolling back"
+            kubectl -n flashcards rollout undo "deployment/$DEPLOYMENT"
+            kubectl -n flashcards rollout status "deployment/$DEPLOYMENT" --timeout=120s || true
+            exit 1
+          fi

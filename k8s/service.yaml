@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: study-service
+  namespace: flashcards
+  labels:
+    app.kubernetes.io/name: study-service
+    app.kubernetes.io/part-of: flashcards
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: study-service
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http

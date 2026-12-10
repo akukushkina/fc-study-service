@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: study-service
+  namespace: flashcards
+  labels:
+    app.kubernetes.io/name: study-service
+    app.kubernetes.io/part-of: flashcards
+spec:
+  # The HorizontalPodAutoscaler sets the number of replicas.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: study-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: study-service
+        app.kubernetes.io/part-of: flashcards
+    spec:
+      terminationGracePeriodSeconds: 35
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: rds-truststore
+          image: eclipse-temurin:21-jre-alpine
+          command: ["sh", "/scripts/build.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: truststore
+              mountPath: /truststore
+            - name: rds-truststore-script
+              mountPath: /scripts
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: study-service
+          image: fc-study-service
+          ports:
+            - name: http
+              containerPort: 8082
+          envFrom:
+            - configMapRef:
+                name: flashcards-config
+            # Keys: MONGODB_URI
+            - secretRef:
+                name: study-service-secrets
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: study-service
+            # Replaces the image's value: the same agent and memory settings plus the trust store with the Amazon RDS CA.
+            - name: JAVA_TOOL_OPTIONS
+              value: "-javaagent:/otel/opentelemetry-javaagent.jar -XX:MaxRAMPercentage=75.0 -Djavax.net.ssl.trustStore=/truststore/cacerts -Djavax.net.ssl.trustStorePassword=changeit"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          # Startup can take a minute on small nodes; liveness and readiness only start once it succeeded.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 3
+          lifecycle:
+            # Gives the load balancer and kube-proxy time to stop sending traffic before shutdown starts.
+            preStop:
+              sleep:
+                seconds: 5
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: truststore
+              mountPath: /truststore
+              readOnly: true
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: truststore
+          emptyDir: {}
+        - name: rds-truststore-script
+          configMap:
+            name: rds-truststore-script

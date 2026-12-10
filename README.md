@@ -1,6 +1,6 @@
 # Design Document — Study Service
 
-**Technology**: Spring Boot 3.3, Java 21, Spring Data MongoDB, Spring WebClient, MapStruct  
+**Technology**: Spring Boot 4.2, Java 21, Spring Data MongoDB, Spring WebClient, MapStruct  
 **Exposes (via gateway)**. Every request needs the `X-User-Id` header.
 
 | Endpoint | Success | Errors |
@@ -20,7 +20,7 @@ deck-card-service 404 becomes 404; 5xx, connection failures and timeouts become 
 
 > The original design used OpenFeign. The service uses Spring WebClient (blocking calls) instead; the contracts are the same.
 
-**Kafka produced topics** (planned, not implemented yet): `study.session.completed`, `card.reviewed`
+**Kafka produced topics**: `card.reviewed` (after each review is saved) and `study.session.completed` (when the last card is reviewed). Key = `userId`. Payloads are JSON (`CardReviewedEvent`, `SessionCompletedEvent`) and carry `eventId` and `traceId` (from MDC, if set). The producer is idempotent (`acks=all`), retries 3 times with backoff 100 ms doubling to 400 ms, and gives up after `max.block.ms` 2 s. Publishing is best effort: a failure is logged at ERROR and counted in the `study.events.publish.failures` metric (tag `topic`), and the review still succeeds.
 
 **SM-2 variant**: quality 3–5 → `interval = max(1, round(interval × EF))`, EF updated and floored at 1.3; quality 0–2 → interval 1, EF unchanged. Next review date = today + interval. New cards default to EF 2.5, interval 0.
 
@@ -33,26 +33,27 @@ deck-card-service 404 becomes 404; 5xx, connection failures and timeouts become 
 | `Sm2Calculator` | **Pure function**: computes new interval, ease factor and next review date from current state + quality rating |
 | `SessionAccessGuard` | Loads a session and rejects other users (404 / 403) |
 | `DeckServiceClientServiceImpl` | WebClient calls to deck-card-service and error mapping |
+| `KafkaEventPublisherServiceImpl` | Publishes the two events; never throws |
 | `ReviewsEntity` unique index on `sessionId + cardId` | Backs up the duplicate-review check (409) when two requests arrive at once |
 
 ## Running locally
 
-Requirements: Java 21, Maven, MongoDB on `localhost:27017`, deck-card-service on `localhost:8080`.
+Requirements: Java 21, Maven, MongoDB on `localhost:27017`, Kafka on `localhost:9092` (optional for local work, but each review then waits up to 2 s for the failed publish), deck-card-service on `localhost:8080`.
 
 ```
 mvn spring-boot:run          # service on http://localhost:8082, Swagger UI at /swagger-ui.html
 mvn test                     # unit tests, no database needed
-docker compose up --build    # service + MongoDB; reaches deck-card-service on the host
+docker compose up --build    # service + MongoDB + Kafka; reaches deck-card-service on the host
 ```
 
 | Environment variable | Default | Purpose |
 |---|---|---|
 | `MONGODB_URI` | `mongodb://localhost:27017/study_db` | Database; in Kubernetes comes from a Secret |
+| `KAFKA_BOOTSTRAP_SERVERS` | `localhost:9092` | Kafka brokers for event publishing |
 | `DECK_SERVICE_URL` | `http://localhost:8080` | deck-card-service base URL |
 | `DECK_SERVICE_CONNECT_TIMEOUT_MS` / `DECK_SERVICE_RESPONSE_TIMEOUT_MS` | `2000` / `5000` | WebClient timeouts |
-| `CORS_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated browser origins allowed to call `/api/**` directly |
 
-**Frontend:** `fc-frontend/` is the study UI (React + Vite, port 5174). See `fc-frontend/README.md`.
+**Frontend:** studying is part of the one Flashcards web app in `fc-deck-card-service/fc-frontend`. CORS is handled by the api-gateway, not here.
 
 ---
 
@@ -60,7 +61,7 @@ docker compose up --build    # service + MongoDB; reaches deck-card-service on t
 
 ## Overview
 
-The Flashcard Service is a production-grade, domain-driven **microservices** system built on Spring Boot 3.3 / Java 21. It enables users to manage flashcard decks, conduct spaced-repetition study sessions, and track learning progress over time. The system is composed of six independently deployable services, each owning its own datastore, communicating via synchronous REST (OpenFeign) and asynchronous Apache Kafka events, and deployed to Kubernetes.
+The Flashcard Service is a production-grade, domain-driven **microservices** system built on Spring Boot 3.3 / Java 21. It enables users to manage flashcard decks, conduct spaced-repetition study sessions, and track learning progress over time. The system is composed of six independently deployable services, each owning its own datastore, communicating via synchronous REST (Spring WebClient) and asynchronous Apache Kafka events, and deployed to Kubernetes.
 
 ### Design Goals
 
@@ -76,9 +77,9 @@ The Flashcard Service is a production-grade, domain-driven **microservices** sys
 Each of the six services is **fully independent**:
 
 - Each service has its own `pom.xml` with `spring-boot-starter-parent` as its only parent.
-- DTOs (e.g. `ApiResponse<T>`), exception classes (`ResourceNotFoundException`, etc.), Feign error decoders, Logback configuration, and MDC filters are **re-implemented inside each service** that needs them. This is intentional — shared libraries create hidden coupling between services and make independent deployability harder.
+- DTOs (e.g. `ApiResponse<T>`), exception classes (`ResourceNotFoundException`, etc.), WebClient error handlers, Logback configuration, and MDC filters are **re-implemented inside each service** that needs them. This is intentional — shared libraries create hidden coupling between services and make independent deployability harder.
 - Each service lives in its own **Git repository** with its own GitHub Actions workflow.
-- Inter-service contracts (the shape of Feign client interfaces and Kafka event payloads) are documented in this design document and kept in sync through **API contract tests** (Spring Cloud Contract, optional) rather than shared code.
+- Inter-service contracts (the shape of WebClient client classes and Kafka event payloads) are documented in this design document and kept in sync through **API contract tests** (Spring Cloud Contract, optional) rather than shared code.
 
 ---
 
@@ -104,34 +105,15 @@ graph TD
     GW -->|/api/v1/stats/**| STS
     GW -->|/api/v1/jobs/**| BS
 
-    SS -->|Feign: due cards, SM-2 updates| DCS
-    STS -->|Feign: card SM-2 state| DCS
-    BS -->|Feign: read/write cards + create AI-generated cards| DCS
+    SS -->|WebClient: due cards, SM-2 updates| DCS
+    STS -->|WebClient: card SM-2 state| DCS
+    BS -->|WebClient: read/write cards| DCS
 
     SS -->|study.session.completed\ncard.reviewed| K
     STS -->|streak.updated| K
-    BS -->|report.generated\nimport.job.completed\nimport.job.failed| K
+    BS -->|report.generated| K
     K -->|study.session.completed\ncard.reviewed| STS
-    K -->|import.job.created| BS
 ```
-
-## AI-Powered Card Generation
-
-batch-service handles AI card generation from uploaded files. deck-card-service is not involved in file handling or AI calls — it only receives standard `POST /api/v1/decks/{deckId}/cards` calls from batch-service via Feign after cards are extracted.
-
-**Flow:**
-```
-User uploads file (TXT, PDF, CSV, DOCX) → batch-service stores in S3
-  → Kafka: import.job.created
-    → batch-service consumer calls AI provider (OpenAI / AWS Bedrock)
-      → for each valid {front, back} pair:
-          POST /api/v1/decks/{deckId}/cards via Feign → deck-card-service
-        → Kafka: import.job.completed (or import.job.failed)
-```
-
-**Supported formats:** TXT, PDF, CSV (`front,back` columns), DOCX  
-**Max file size:** 10MB  
-**Processing:** asynchronous — user gets immediate acknowledgement, cards appear when job completes
 
 ---
 
@@ -141,7 +123,7 @@ All six services implement an identical observability stack:
 |---|---|
 | Structured logging | Logback + `logstash-logback-encoder`; JSON to stdout with fields: `timestamp`, `level`, `traceId`, `spanId`, `userId`, `service`, `message`, `context` |
 | Metrics | Micrometer + Prometheus; `/actuator/prometheus` per service |
-| Distributed tracing | OpenTelemetry Java Agent; W3C `traceparent` header propagated inbound HTTP → outbound Feign → Kafka headers → DB spans → AI provider calls |
+| Distributed tracing | OpenTelemetry Java Agent; W3C `traceparent` header propagated inbound HTTP → outbound WebClient → Kafka headers → DB spans |
 | Service identity | `OTEL_SERVICE_NAME` env var set per service |
 
 Trace propagation flow:
@@ -149,7 +131,7 @@ Trace propagation flow:
 ```
 Client → api-gateway [W3C traceparent]
   → downstream service [X-B3/W3C forwarded by Gateway]
-    → Feign call to deck-card-service [traceparent injected by OTel agent]
+    → WebClient call to deck-card-service [traceparent injected by OTel agent]
       → Kafka event [traceId in event payload + Kafka header]
         → consuming service [traceId extracted from header]
 ```
@@ -226,7 +208,7 @@ Each service Deployment includes:
 One GitHub Actions workflow **per service Git repository** (each service is independently built and deployed):
 
 ```
-Trigger: push to main, PR to main (in each service's own repo)
+Trigger: push or PR to main or develop (in each service's own repo); a push to develop that passes is deployed
 │
 ├── 1. Compile (mvn compile)
 ├── 2. Unit Tests (mvn test) + JaCoCo coverage gate ≥ 80%
@@ -243,6 +225,6 @@ Trigger: push to main, PR to main (in each service's own repo)
 Secrets management:
 - GitHub Actions encrypted secrets (configured per repo) → injected as env vars at runtime → mounted as Kubernetes Secrets
 - Never written to Dockerfile, pipeline YAML, or container layers
-- Each service repo configures only the secrets it needs (e.g. user-service needs `JWT_PRIVATE_KEY` and `MYSQL_PASSWORD`; deck-card-service needs only `MONGODB_URI`; batch-service needs `MONGODB_URI`, `AI_PROVIDER_API_KEY`, and `S3_BUCKET_NAME`)
+- Each service repo configures only the secrets it needs (e.g. user-service needs `JWT_PRIVATE_KEY` and `MYSQL_PASSWORD`; deck-card-service needs only `MONGODB_URI`; batch-service needs `MONGODB_URI`)
 
 ---

@@ -5,15 +5,32 @@ spring:
   application:
     name: fc-study-service
 
+  mongodb:
+    uri: ${MONGODB_URI:mongodb://localhost:27017/study_db}
+
   data:
     mongodb:
-      uri: ${MONGODB_URI:mongodb://localhost:27017/study_db}
       auto-index-creation: true
 
   jackson:
     default-property-inclusion: non_null
-    serialization:
-      write-dates-as-timestamps: false
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      retries: 3
+      properties:
+        enable.idempotence: true
+        # Exponential backoff between retries: 100 ms, doubling, capped at 400 ms.
+        retry.backoff.ms: 100
+        retry.backoff.max.ms: 400
+        # Do not block a review request for long when the broker is down.
+        max.block.ms: 2000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
 
 # Links to other services and frontend access
 fc:
@@ -22,8 +39,10 @@ fc:
       url: ${DECK_SERVICE_URL:http://localhost:8080}
     connect-timeout-ms: ${DECK_SERVICE_CONNECT_TIMEOUT_MS:2000}
     response-timeout-ms: ${DECK_SERVICE_RESPONSE_TIMEOUT_MS:5000}
-  cors:
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173}
+  kafka:
+    topics:
+      session-completed: study.session.completed
+      card-reviewed: card.reviewed
 
 # Management & Observability Metrics
 management:
@@ -39,11 +58,21 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+    # Histogram buckets, so Grafana can show latency percentiles (histogram_quantile) per endpoint.
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+        spring.batch.job: true
+      minimum-expected-value:
+        http.server.requests: 5ms
+      maximum-expected-value:
+        http.server.requests: 30s
 
 # OpenAPI / Swagger UI
 springdoc:
   api-docs:
     path: /v3/api-docs
+    version: openapi_3_1
   swagger-ui:
     path: /swagger-ui.html
     enabled: true

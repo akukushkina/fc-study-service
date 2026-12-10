@@ -14,8 +14,8 @@ import com.platform.study.service.service.ReviewService;
 import com.platform.study.service.service.StudyService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -32,9 +32,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -47,9 +45,9 @@ class StudyServiceControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
-    @MockBean
+    @MockitoBean
     private StudyService studyService;
-    @MockBean
+    @MockitoBean
     private ReviewService reviewService;
 
     // ---------- start session ----------
@@ -242,22 +240,14 @@ class StudyServiceControllerTest {
                 .andExpect(status().isMethodNotAllowed());
     }
 
+    // CORS is the api-gateway's job. The gateway passes the browser's Origin header on, so this service must not
+    // run its own CORS check: it used to allow only one frontend origin and answered 403 to the others.
     @Test
-    void corsPreflightAllowsFrontendOrigin() throws Exception {
-        mockMvc.perform(options(SESSIONS_URL)
-                        .header("Origin", "http://localhost:5173")
-                        .header("Access-Control-Request-Method", "POST")
-                        .header("Access-Control-Request-Headers", "Content-Type,X-User-Id"))
-                .andExpect(status().isOk())
-                .andExpect(header().string("Access-Control-Allow-Origin", "http://localhost:5173"));
-    }
-
-    @Test
-    void corsPreflightRejectsUnknownOrigin() throws Exception {
-        mockMvc.perform(options(SESSIONS_URL)
-                        .header("Origin", "http://evil.example")
-                        .header("Access-Control-Request-Method", "POST"))
-                .andExpect(status().isForbidden());
+    void requestsWithABrowserOriginAreNotRejectedHere() throws Exception {
+        mockMvc.perform(get(SESSIONS_URL)
+                        .header("X-User-Id", "user-1")
+                        .header("Origin", "http://localhost:5174"))
+                .andExpect(status().isMethodNotAllowed());
     }
 
     private ResultActions startSession(String body) throws Exception {

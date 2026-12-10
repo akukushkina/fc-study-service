@@ -1,41 +1,113 @@
-name: fc-study-service
+# Checks every push and pull request: tests with a coverage gate, static analysis, leaked secrets,
+# vulnerable dependencies and a vulnerable image. A push to develop that passes all of them is deployed to AWS
+# (job deploy, workflow deploy.yml). main is the source of truth and changes reach it by pull request from develop.
+#
+# Third-party actions are pinned to commit SHAs: tags can be moved (the trivy-action tags were, in March 2026).
+name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "develop" ]
   pull_request:
-    branches: [ "main" ]
+    branches: [ "main", "develop" ]
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Tests, coverage, SpotBugs
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up JDK 21
-      uses: actions/setup-java@v4
-      with:
-        java-version: '21'
-        distribution: 'temurin'
-        cache: maven
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      # verify runs the unit and integration tests (Testcontainers uses the runner's Docker), then fails on
+      # line coverage below 80 % (JaCoCo) or on SpotBugs and Find Security Bugs findings.
+      - name: Build and verify
+        run: ./mvnw -B verify
+      - name: Upload coverage and SpotBugs reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports
+          path: |
+            target/site/jacoco/
+            target/spotbugsXml.xml
+          if-no-files-found: ignore
 
-    - name: Build and test with Maven
-      run: mvn -B verify --file pom.xml
+  secrets:
+    name: Secrets detection (Gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-    - name: Log in to GitHub Container Registry
-      uses: docker/login-action@v3
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
+  dependencies:
+    name: Dependency scan (OWASP Dependency-Check)
+    runs-on: ubuntu-latest
+    env:
+      # Without an NVD API key the vulnerability database download takes hours, so the scan is skipped.
+      # Request a free key at https://nvd.nist.gov/developers/request-an-api-key and add it as a repository secret.
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.NVD_API_KEY != ''
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: env.NVD_API_KEY != ''
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+      - name: Cache the vulnerability database
+        if: env.NVD_API_KEY != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/owasp/dependency-check-data
+          key: dependency-check-data-${{ github.run_id }}
+          restore-keys: dependency-check-data-
+      - name: Fail on dependencies with a CVSS score of 7 or more
+        if: env.NVD_API_KEY != ''
+        run: ./mvnw -B org.owasp:dependency-check-maven:13.0.0:check -DfailBuildOnCVSS=7 -DnvdApiKey="$NVD_API_KEY" -Dformats=HTML,JSON
+      - name: Skipped
+        if: env.NVD_API_KEY == ''
+        run: echo "::warning::OWASP Dependency-Check skipped, the NVD_API_KEY secret is not set. The image scan below still checks the dependencies."
+      - name: Upload the report
+        if: always() && env.NVD_API_KEY != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dependency-check
+          path: target/dependency-check-report.*
+          if-no-files-found: ignore
 
-    - name: Build and push Docker image
-      uses: docker/build-push-action@v5
-      with:
-        context: .
-        push: true
-        tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+  image:
+    name: Image scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build -t fc-study-service:ci .
+      # Fails on fixable HIGH and CRITICAL vulnerabilities in the OS packages and the application jar.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.77.0
+          image-ref: fc-study-service:ci
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: '1'
 
+  deploy:
+    name: Deploy to AWS
+    needs: [ build, secrets, dependencies, image ]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    permissions:
+      id-token: write
+      contents: read
+    uses: ./.github/workflows/deploy.yml

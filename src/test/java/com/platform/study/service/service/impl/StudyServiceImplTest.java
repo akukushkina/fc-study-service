@@ -39,6 +39,8 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class StudyServiceImplTest {
 
+    private final io.micrometer.core.instrument.simple.SimpleMeterRegistry meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+
     private static final String USER_ID = "user-1";
     private static final String DECK_ID = "deck-1";
     private static final String SESSION_ID = "session-1";
@@ -53,7 +55,8 @@ class StudyServiceImplTest {
     @BeforeEach
     void setUp() {
         studyService = new StudyServiceImpl(deckServiceClient, sessionRepository,
-                new SessionAccessGuard(sessionRepository), new StudyMapperImpl());
+                new SessionAccessGuard(sessionRepository), new StudyMapperImpl(),
+                new com.platform.study.service.metrics.StudyMetrics(meters));
     }
 
     @Test

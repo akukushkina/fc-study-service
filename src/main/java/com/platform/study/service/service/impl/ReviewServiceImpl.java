@@ -6,6 +6,10 @@ import com.platform.study.service.exception.CardAlreadyReviewedException;
 import com.platform.study.service.exception.CardDoesnotBelongToSessionException;
 import com.platform.study.service.exception.SessionIsNotActiveException;
 import com.platform.study.service.mapper.StudyMapper;
+import com.platform.study.service.model.event.CardReviewedEvent;
+import com.platform.study.service.model.event.SessionCompletedEvent;
+import com.platform.study.service.model.event.CardReviewedEvent;
+import com.platform.study.service.model.event.SessionCompletedEvent;
 import com.platform.study.service.model.request.ReviewRequest;
 import com.platform.study.service.model.response.CardResponse;
 import com.platform.study.service.model.response.ReviewResponse;
@@ -14,12 +18,16 @@ import com.platform.study.service.model.sm2.Sm2UpdateRequest;
 import com.platform.study.service.repository.ReviewRepository;
 import com.platform.study.service.repository.SessionRepository;
 import com.platform.study.service.service.DeckServiceClientService;
+import com.platform.study.service.service.EventPublisherService;
 import com.platform.study.service.service.ReviewService;
 import com.platform.study.service.service.SessionAccessGuard;
 import com.platform.study.service.service.Sm2Service;
+import com.platform.study.service.util.TraceIds;
+import com.platform.study.service.metrics.StudyMetrics;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -39,19 +47,25 @@ public class ReviewServiceImpl implements ReviewService {
     private final DeckServiceClientService deckServiceClientService;
     private final StudyMapper studyMapper;
     private final SessionAccessGuard sessionAccessGuard;
+    private final EventPublisherService eventPublisher;
+    private final StudyMetrics metrics;
 
     public ReviewServiceImpl(SessionRepository sessionRepository,
                              ReviewRepository reviewRepository,
                              Sm2Service sm2Service,
                              DeckServiceClientService deckServiceClientService,
                              StudyMapper studyMapper,
-                             SessionAccessGuard sessionAccessGuard) {
+                             SessionAccessGuard sessionAccessGuard,
+                             EventPublisherService eventPublisher,
+                             StudyMetrics metrics) {
+        this.metrics = metrics;
         this.sessionRepository = sessionRepository;
         this.reviewRepository = reviewRepository;
         this.sm2Service = sm2Service;
         this.deckServiceClientService = deckServiceClientService;
         this.studyMapper = studyMapper;
         this.sessionAccessGuard = sessionAccessGuard;
+        this.eventPublisher = eventPublisher;
     }
 
     @Override
@@ -103,6 +117,21 @@ public class ReviewServiceImpl implements ReviewService {
                 .build();
 
         reviewRepository.save(entity);
+        metrics.reviewed(entity.getQualityRating());
+
+        eventPublisher.publishCardReviewed(CardReviewedEvent.builder()
+                .eventType(CardReviewedEvent.TYPE)
+                .eventId(UUID.randomUUID().toString())
+                .traceId(TraceIds.current())
+                .userId(userId)
+                .sessionId(sessionId)
+                .deckId(sessionEntity.getDeckId())
+                .cardId(entity.getCardId())
+                .qualityRating(entity.getQualityRating())
+                .newInterval(entity.getNewInterval())
+                .newEaseFactor(entity.getNewEaseFactor())
+                .reviewedAt(entity.getReviewedAt())
+                .build());
 
         String sessionStatus = completeSessionIfAllCardsReviewed(sessionEntity);
 
@@ -137,8 +166,22 @@ public class ReviewServiceImpl implements ReviewService {
         sessionEntity.setCompletedAt(Instant.now());
         sessionEntity.setAvgQualityRating((float) average);
         sessionRepository.save(sessionEntity);
+        metrics.sessionCompleted(reviews.size());
 
-        // TODO: publish study.session.completed and card.reviewed events to Kafka (ST-25)
+        eventPublisher.publishSessionCompleted(SessionCompletedEvent.builder()
+                .eventType(SessionCompletedEvent.TYPE)
+                .eventId(UUID.randomUUID().toString())
+                .traceId(TraceIds.current())
+                .userId(sessionEntity.getUserId())
+                .sessionId(sessionEntity.getSessionId())
+                .deckId(sessionEntity.getDeckId())
+                .durationSeconds(sessionEntity.getStartedAt() != null
+                        ? Duration.between(sessionEntity.getStartedAt(), sessionEntity.getCompletedAt()).getSeconds() : 0)
+                .totalCardsReviewed(reviews.size())
+                .avgQualityRating(sessionEntity.getAvgQualityRating())
+                .completedAt(sessionEntity.getCompletedAt())
+                .build());
+
         log.info("Session {} completed, {} cards reviewed, average quality {}",
                 sessionEntity.getSessionId(), reviews.size(), average);
 

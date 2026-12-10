@@ -97,7 +97,7 @@ class DeckServiceClientServiceImplTest {
     @Test
     void getCardCallsCardEndpointAndReadsSm2State() {
         DeckServiceClientServiceImpl client = clientRespondingWith(HttpStatus.OK,
-                "{\"id\":\"card-1\",\"easeFactor\":2.5,\"interval\":6}");
+                "{\"id\":\"card-1\",\"repetition\":2,\"easeFactor\":2.5,\"interval\":6}");
 
         CardResponse card = client.getCard("card-1");
 
