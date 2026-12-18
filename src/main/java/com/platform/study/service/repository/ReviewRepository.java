@@ -11,4 +11,6 @@ public interface ReviewRepository extends MongoRepository<ReviewsEntity, String>
     List<ReviewsEntity> findAllBySessionId(String sessionId);
 
     List<ReviewsEntity> findAllBySessionIdOrderByReviewedAtAsc(String sessionId);
+
+    long deleteByUserId(String userId);
 }

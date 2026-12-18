@@ -17,6 +17,14 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: fc-study-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # Payloads are read as plain strings and parsed in the listener, so a bad payload
+      # goes through the retry / dead-letter handling instead of failing inside the poll loop.
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -43,7 +51,10 @@ fc:
     topics:
       session-completed: study.session.completed
       card-reviewed: card.reviewed
-
+      user-deleted: user.deleted
+    retry:
+      max-attempts: 3
+      initial-interval-ms: 500
 # Management & Observability Metrics
 management:
   endpoints:

@@ -13,4 +13,6 @@ public interface SessionRepository extends MongoRepository<SessionEntity, String
     /** Sessions with the given status that completed in [from, to). */
     @Query("{ 'status': ?0, 'completedAt': { '$gte': ?1, '$lt': ?2 } }")
     Page<SessionEntity> findByStatusCompletedBetween(String status, Instant from, Instant to, Pageable pageable);
+
+    long deleteByUserId(String userId);
 }
